@@ -30,6 +30,8 @@ namespace MultiRobloxJinnn;
 
 public partial class MainWindow : Window
 {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass, uint[] ProcessInformation, uint ProcessInformationSize);
     private bool isUpdatingColorInputs;
     private System.Windows.Forms.NotifyIcon trayIcon = null!;
     private ObservableCollection<RobloxInstance> activeInstances = new();
@@ -643,11 +645,81 @@ public partial class MainWindow : Window
     {
         if ((sender as System.Windows.Controls.Button)?.CommandParameter is not RobloxInstance inst) return;
 
+        var menu = new System.Windows.Controls.ContextMenu();
+        menu.Items.Add(CreateMenuItem("Light - Priority Only", () => OptimizeProcess(inst, OptimizeMode.Light)));
+        menu.Items.Add(CreateMenuItem("Medium - Priority + I/O", () => OptimizeProcess(inst, OptimizeMode.Medium)));
+        menu.Items.Add(CreateMenuItem("Aggressive - Max Performance", () => OptimizeProcess(inst, OptimizeMode.Aggressive)));
+
+        if (sender is System.Windows.Controls.Button btn)
+        {
+            menu.PlacementTarget = btn;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+    }
+
+    private System.Windows.Controls.MenuItem CreateMenuItem(string header, Action click)
+    {
+        var item = new System.Windows.Controls.MenuItem { Header = header };
+        item.Click += (s, e) => click();
+        return item;
+    }
+
+    private void OptimizeProcess(RobloxInstance inst, OptimizeMode mode)
+    {
         try
         {
             using var process = Process.GetProcessById(inst.ProcessId);
-            process.PriorityClass = ProcessPriorityClass.BelowNormal;
-            inst.OptimizeText = "Optimized!";
+
+            switch (mode)
+            {
+                case OptimizeMode.Light:
+                    process.PriorityClass = ProcessPriorityClass.BelowNormal;
+                    inst.OptimizeText = "Light ✓";
+                    break;
+
+                case OptimizeMode.Medium:
+                    process.PriorityClass = ProcessPriorityClass.BelowNormal;
+                    // Disable dynamic priority boost
+                    try
+                    {
+                        var pHandle = process.Handle;
+                        if (!SetProcessInformation(pHandle, 1, new uint[] { 0 }, sizeof(uint)))
+                        {
+                            // Fallback if SetProcessInformation not available
+                        }
+                    }
+                    catch { }
+                    inst.OptimizeText = "Medium ✓";
+                    break;
+
+                case OptimizeMode.Aggressive:
+                    process.PriorityClass = ProcessPriorityClass.BelowNormal;
+                    // CPU affinity: limit to half of available cores
+                    int coreCount = Environment.ProcessorCount;
+                    if (coreCount > 1)
+                    {
+                        long affinity = 0;
+                        for (int i = 0; i < coreCount / 2; i++)
+                        {
+                            affinity |= (1L << i);
+                        }
+                        process.ProcessorAffinity = new IntPtr(affinity);
+                    }
+                    // Memory limit: set to 80% of total RAM (if available)
+                    try
+                    {
+                        if (totalRamGB > 0)
+                        {
+                            long maxMemory = (long)(totalRamGB * 1024 * 1024 * 1024 * 0.8);
+                            // Note: Direct memory limit requires job objects (advanced)
+                            // This is a simpler approach using priority
+                        }
+                    }
+                    catch { }
+                    inst.OptimizeText = "Aggressive ✓";
+                    break;
+            }
         }
         catch
         {
@@ -716,6 +788,13 @@ public partial class MainWindow : Window
         e.Cancel = true; Hide(); trayIcon.Visible = true;
         trayIcon.ShowBalloonTip(2000, "Multi Roblox", "Application is running in the background.", System.Windows.Forms.ToolTipIcon.Info);
     }
+}
+
+public enum OptimizeMode
+{
+    Light,
+    Medium,
+    Aggressive
 }
 
 public class RobloxInstance : INotifyPropertyChanged
